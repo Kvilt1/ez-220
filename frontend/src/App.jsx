@@ -3,6 +3,7 @@ import NavBar from './components/NavBar';
 import PracticeScreen from './screens/PracticeScreen';
 import ChallengeSelectorScreen from './screens/ChallengeSelectorScreen';
 import ChallengePlayingScreen from './screens/ChallengePlayingScreen';
+import ChallengeSpellScreen from './screens/ChallengeSpellScreen';
 import ChallengeCompleteScreen from './screens/ChallengeCompleteScreen';
 import useSocket from './hooks/useSocket';
 import socket from './socket';
@@ -25,10 +26,11 @@ export default function App() {
     const [navMode, setNavMode] = useState('practice'); // practice | challenges
     const [challenges, setChallenges] = useState([]);
     const [activeChallengeId, setActiveChallengeId] = useState(null);
+    const [completeData, setCompleteData] = useState(null);
 
     useSocket({
         challenge_registry: (data) => setChallenges(data.challenges),
-        challenge_complete: () => setScreen('challenge-complete'),
+        challenge_complete: (data) => { setCompleteData(data); setScreen('challenge-complete'); },
     });
 
     function switchMode(mode) {
@@ -81,16 +83,25 @@ export default function App() {
             )}
 
             {screen === 'challenge-playing' && (
-                <ChallengePlayingScreen
-                    challengeId={activeChallengeId}
-                    onRestart={restartChallenge}
-                    onBack={backToSelector}
-                />
+                activeChallengeId === 'spell-the-scale' ? (
+                    <ChallengeSpellScreen
+                        challengeId={activeChallengeId}
+                        onRestart={restartChallenge}
+                        onBack={backToSelector}
+                    />
+                ) : (
+                    <ChallengePlayingScreen
+                        challengeId={activeChallengeId}
+                        onRestart={restartChallenge}
+                        onBack={backToSelector}
+                    />
+                )
             )}
 
             {screen === 'challenge-complete' && (
                 <ChallengeCompleteScreen
                     challengeRegistry={challenges}
+                    completeData={completeData}
                     onPlayAgain={restartChallenge}
                     onBack={backToSelector}
                 />

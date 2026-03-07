@@ -1,4 +1,5 @@
 import mido
+import random
 
 # Display names use dual sharp/flat notation for UI readability
 DISPLAY_ROOT_NAMES = ["C", "C# / Db", "D", "D# / Eb", "E", "F", "F# / Gb", "G", "G# / Ab", "A", "A# / Bb", "B"]
@@ -37,3 +38,49 @@ def play_scale_sequence(notes, stop_flag, outport):
         if outport:
             outport.send(mido.Message('note_on', note=note, velocity=10, channel=0))
         stop_flag.wait(0.25)
+
+
+DEGREE_NAMES = ['1st', '2nd', '3rd', '4th', '5th', '6th', '7th']
+
+PITCH_SPELLINGS = {
+    0: ['C', 'B#'],
+    1: ['C#', 'Db'],
+    2: ['D'],
+    3: ['Eb', 'D#'],
+    4: ['E', 'Fb'],
+    5: ['F', 'E#'],
+    6: ['F#', 'Gb'],
+    7: ['G'],
+    8: ['Ab', 'G#'],
+    9: ['A'],
+    10: ['Bb', 'A#'],
+    11: ['B', 'Cb']
+}
+
+
+def get_spell_options(root, is_major):
+    # Get the 7 unique scale notes starting from C4 (midi 60) for consistency, or just from the root
+    # To keep it simple, just use octave 4 and don't show all octaves
+    notes = get_scale_notes(root, is_major, 4, False)
+    if len(notes) > 7:
+        notes = notes[:7]
+        
+    options_per_note = []
+    
+    for note in notes:
+        pc = note % 12
+        options_per_note.append({
+            'note': note,
+            'options': PITCH_SPELLINGS[pc]
+        })
+        
+    # Generate an initial incorrect spelling
+    while True:
+        initial = []
+        for note_opts in options_per_note:
+            initial.append(random.choice(note_opts['options']))
+            
+        # Extract first letter of each
+        letters = set(s[0] for s in initial)
+        if len(letters) < 7:
+            return options_per_note, initial

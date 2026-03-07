@@ -1,4 +1,5 @@
 import mido
+import random
 import threading
 import time
 import os
@@ -7,7 +8,7 @@ from flask_socketio import SocketIO
 from flask_cors import CORS
 
 from chords import identify_chord
-from scale import DISPLAY_ROOT_NAMES, MAJOR_INTERVALS, MINOR_INTERVALS, get_scale_notes, play_scale_sequence
+from scale import DISPLAY_ROOT_NAMES, MAJOR_INTERVALS, MINOR_INTERVALS, DEGREE_NAMES, get_scale_notes, play_scale_sequence, get_spell_options
 import challenges as challenge_registry
 
 app = Flask(__name__)
@@ -32,6 +33,7 @@ challenge_total = 0
 challenge_transitioning = False
 challenge_gen = 0              # incremented on each start/restart to invalidate stale flash threads
 challenge_awaiting_restart = False  # True on complete screen; allows C+C combo to re-trigger
+challenge_degree_idx = 0       # index into challenge_expected (1–6) for current degree_finder round
 challenge_lock = threading.Lock()
 
 # Restart-combo tracking (lowest C=36, highest C=96)
@@ -182,7 +184,7 @@ def _wipe_leds():
 
 
 def _begin_round():
-    global challenge_expected, challenge_step, challenge_transitioning
+    global challenge_expected, challenge_step, challenge_transitioning, challenge_degree_idx
 
     with challenge_lock:
         if not challenge_active:
@@ -199,19 +201,49 @@ def _begin_round():
         challenge_step = 0
         challenge_transitioning = False
 
-    # Light only the root note on hardware
+    scale_name = f"{DISPLAY_ROOT_NAMES[root]} {'Major' if cfg['is_major'] else 'Minor'}"
+    ctype = cfg.get('type', 'builder')
+
+    # Determine effective sub-type for mixed challenges
+    if ctype == 'mixed':
+        sub_type = 'spelling' if idx % 2 == 0 else 'degree_finder'
+    else:
+        sub_type = ctype
+
+    # Wipe LEDs then light based on sub_type
     if outport:
         for note in range(36, 97):
             outport.send(mido.Message('note_off', note=note, velocity=0, channel=0))
-        outport.send(mido.Message('note_on', note=notes[0], velocity=10, channel=0))
 
-    scale_name = f"{DISPLAY_ROOT_NAMES[root]} {'Major' if cfg['is_major'] else 'Minor'}"
-    socketio.emit('challenge_prompt', {
+        if sub_type == 'spelling':
+            for n in notes[:7]:
+                outport.send(mido.Message('note_on', note=n, velocity=10, channel=0))
+            outport.send(mido.Message('note_on', note=38, velocity=5, channel=0))
+        elif sub_type == 'degree_finder':
+            outport.send(mido.Message('note_on', note=notes[0], velocity=10, channel=0))
+        else:
+            outport.send(mido.Message('note_on', note=notes[0], velocity=10, channel=0))
+
+    payload = {
         'round_idx': idx,
         'total_rounds': total,
         'root_name': DISPLAY_ROOT_NAMES[root],
         'scale_name': scale_name,
-    })
+        'type': sub_type,
+    }
+
+    if sub_type == 'spelling':
+        opts, initial = get_spell_options(root, cfg['is_major'])
+        payload['spell_options'] = opts
+        payload['initial_spellings'] = initial
+    elif sub_type == 'degree_finder':
+        degree_idx = random.randint(1, 6)
+        with challenge_lock:
+            challenge_degree_idx = degree_idx
+        payload['degree'] = degree_idx
+        payload['degree_name'] = DEGREE_NAMES[degree_idx]
+
+    socketio.emit('challenge_prompt', payload)
 
 
 def _blink_led(note):
@@ -283,8 +315,52 @@ def _handle_challenge_note(msg):
     with challenge_lock:
         if not challenge_active or challenge_transitioning:
             return
-        expected = challenge_expected[challenge_step] if challenge_step < len(challenge_expected) else None
         cfg = challenge_cfg
+        ctype = cfg.get('type', 'builder')
+
+        # Spelling: no note tracking at all
+        if ctype == 'spelling':
+            return
+
+        # Mixed: degree_finder on odd rounds, spelling on even (handled via spell_submit_result)
+        if ctype == 'mixed':
+            if challenge_idx % 2 == 0:
+                return
+            # Degree finder round
+            target = challenge_expected[challenge_degree_idx] if challenge_degree_idx < len(challenge_expected) else None
+            idx = challenge_idx
+            roots_len = len(challenge_roots)
+            notes_snapshot = challenge_expected[:]
+
+    if ctype == 'mixed':
+        if target is None:
+            return
+        with challenge_lock:
+            challenge_total += 1
+
+        if msg.note % 12 == target % 12:
+            if outport:
+                outport.send(mido.Message('note_on', note=msg.note, velocity=10, channel=0))
+            socketio.emit('challenge_note_correct', {'note': msg.note, 'step': 1, 'total_steps': 1})
+            socketio.emit('challenge_scale_complete', {'round_idx': idx, 'total_rounds': roots_len})
+            with challenge_lock:
+                challenge_transitioning = True
+            if idx + 1 >= roots_len:
+                threading.Thread(target=_flash_all_leds, args=(notes_snapshot, _finish_challenge), daemon=True).start()
+            else:
+                with challenge_lock:
+                    challenge_idx += 1
+                threading.Thread(target=_flash_all_leds, args=(notes_snapshot, _begin_round), daemon=True).start()
+        else:
+            with challenge_lock:
+                challenge_wrong += 1
+            socketio.emit('challenge_note_incorrect', {'note': msg.note})
+            threading.Thread(target=_blink_led, args=(msg.note,), daemon=True).start()
+        return
+
+    # Builder (and any other sequential type)
+    with challenge_lock:
+        expected = challenge_expected[challenge_step] if challenge_step < len(challenge_expected) else None
         total_steps = len(challenge_expected)
 
     if expected is None:
@@ -324,6 +400,58 @@ def _handle_challenge_note(msg):
 
         socketio.emit('challenge_note_incorrect', {'note': msg.note})
         threading.Thread(target=_blink_led, args=(msg.note,), daemon=True).start()
+
+
+@socketio.on('spell_submit_result')
+def handle_spell_submit(data):
+    global challenge_idx, challenge_wrong, challenge_total, challenge_transitioning
+    
+    with challenge_lock:
+        if not challenge_active or challenge_transitioning or not challenge_cfg:
+            return
+        ctype = challenge_cfg.get('type', 'builder')
+        if ctype == 'spelling':
+            pass  # always allowed
+        elif ctype == 'mixed':
+            if challenge_idx % 2 != 0:
+                return  # odd rounds are degree_finder, not spell
+        else:
+            return
+        idx = challenge_idx
+        roots_len = len(challenge_roots)
+        challenge_total += 1
+        
+    if data.get('correct'):
+        socketio.emit('challenge_note_correct', {'note': 38})
+        with challenge_lock:
+            challenge_transitioning = True
+            notes_snapshot = challenge_expected[:]
+            
+        socketio.emit('challenge_scale_complete', {'round_idx': idx, 'total_rounds': roots_len})
+            
+        if idx + 1 >= roots_len:
+            threading.Thread(target=_flash_all_leds, args=(notes_snapshot, _finish_challenge), daemon=True).start()
+        else:
+            with challenge_lock:
+                challenge_idx += 1
+            threading.Thread(target=_flash_all_leds, args=(notes_snapshot, _begin_round), daemon=True).start()
+    else:
+        with challenge_lock:
+            challenge_wrong += 1
+            challenge_transitioning = True
+            notes_snapshot = challenge_expected[:]
+            
+        socketio.emit('challenge_note_incorrect', {'note': 38})
+        socketio.emit('challenge_scale_complete', {'round_idx': idx, 'total_rounds': roots_len})
+        threading.Thread(target=_blink_led, args=(38,), daemon=True).start()
+        
+        # We skip to the next one anyway, effectively making them fail that round
+        if idx + 1 >= roots_len:
+            threading.Thread(target=_flash_all_leds, args=(notes_snapshot, _finish_challenge), daemon=True).start()
+        else:
+            with challenge_lock:
+                challenge_idx += 1
+            threading.Thread(target=_flash_all_leds, args=(notes_snapshot, _begin_round), daemon=True).start()
 
 
 def _midi_input_task(port_name):

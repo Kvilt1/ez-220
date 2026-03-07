@@ -1,28 +1,25 @@
 import GradeDisplay from '../components/GradeDisplay';
 import { getGrade, formatTime } from '../utils/grading';
 import { loadBest, saveBest } from '../hooks/useBestScore';
-import useSocket from '../hooks/useSocket';
-import { useState } from 'react';
+import { useMemo } from 'react';
 
-export default function ChallengeCompleteScreen({ challengeRegistry, onPlayAgain, onBack }) {
-    const [result, setResult] = useState(null);
-
-    useSocket({
-        challenge_complete: (data) => {
-            const grade = getGrade(data.elapsed_seconds, data.accuracy_pct);
-            const reg = challengeRegistry.find(c => c.id === data.challenge_id);
-            const existing = loadBest(data.challenge_id);
-            const isNewBest = !existing || data.elapsed_seconds < existing.time_seconds;
-            if (isNewBest) saveBest(data.challenge_id, data.elapsed_seconds, data.accuracy_pct, grade);
-            setResult({
-                name: reg ? reg.name : data.challenge_id,
-                elapsed: data.elapsed_seconds,
-                accuracy: data.accuracy_pct,
-                grade,
-                isNewBest,
-            });
-        },
-    });
+export default function ChallengeCompleteScreen({ challengeRegistry, completeData, onPlayAgain, onBack }) {
+    const result = useMemo(() => {
+        if (!completeData) return null;
+        const data = completeData;
+        const grade = getGrade(data.elapsed_seconds, data.accuracy_pct);
+        const reg = challengeRegistry.find(c => c.id === data.challenge_id);
+        const existing = loadBest(data.challenge_id);
+        const isNewBest = !existing || data.elapsed_seconds < existing.time_seconds;
+        if (isNewBest) saveBest(data.challenge_id, data.elapsed_seconds, data.accuracy_pct, grade);
+        return {
+            name: reg ? reg.name : data.challenge_id,
+            elapsed: data.elapsed_seconds,
+            accuracy: data.accuracy_pct,
+            grade,
+            isNewBest,
+        };
+    }, [completeData]);
 
     if (!result) return null;
 

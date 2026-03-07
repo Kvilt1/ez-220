@@ -9,7 +9,18 @@ _CHALLENGES = [
         "get_roots": lambda: random.sample(range(12), 12),
         "is_major": True,
         "octave": 4,
+        "type": "builder",
     },
+    {
+        "id": "spell-the-scale",
+        "name": "Spell the Scale",
+        "description": "Alternates between spelling the scale (even rounds) and finding a scale degree by ear (odd rounds).",
+        "rounds": 12,
+        "get_roots": lambda: random.sample(range(12), 12),
+        "is_major": True,
+        "octave": 4,
+        "type": "mixed",
+    }
 ]
 
 
