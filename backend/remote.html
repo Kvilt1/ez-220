@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>EZ Piano Remote</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; touch-action: manipulation; }
+
+    :root {
+      --bg: #0d0d12;
+      --surface: #16161f;
+      --surface2: #1e1e2a;
+      --amber: #f0a500;
+      --amber-dim: #9b6a00;
+      --amber-glow: rgba(240, 165, 0, 0.25);
+      --text: #e8e0cc;
+      --text-muted: #7a7260;
+      --border: #2a2a38;
+      --font: 'JetBrains Mono', monospace;
+    }
+
+    html, body {
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior: none;
+    }
+
+    body { display: flex; flex-direction: column; min-height: 100vh; }
+
+    /* Header */
+    .header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+
+    .header-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: #555;
+      flex-shrink: 0;
+    }
+
+    .header-dot.connected {
+      background: var(--amber);
+      box-shadow: 0 0 8px var(--amber);
+      animation: blink 2s ease-in-out infinite;
+    }
+
+    @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+    .header-title {
+      font-size: 0.7rem;
+      font-weight: 700;
+      letter-spacing: 0.15em;
+      color: var(--amber);
+      text-transform: uppercase;
+    }
+
+    .conn-status {
+      margin-left: auto;
+      font-size: 0.6rem;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+
+    /* Panels */
+    .panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      padding: 20px 16px 32px;
+      gap: 14px;
+      overflow-y: auto;
+    }
+
+    .panel.hidden { display: none !important; }
+
+    /* Scale display */
+    .scale-display {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      text-align: center;
+    }
+
+    .scale-name {
+      font-size: 2rem;
+      font-weight: 800;
+      color: var(--amber);
+      text-shadow: 0 0 20px var(--amber-glow);
+      line-height: 1.1;
+      min-height: 2.4rem;
+    }
+
+    .scale-sub {
+      font-size: 0.65rem;
+      color: var(--text-muted);
+      margin-top: 8px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+    }
+
+    /* Control groups */
+    .ctrl-group {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .ctrl-label {
+      font-size: 0.6rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+
+    .ctrl-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .ctrl-value {
+      flex: 1;
+      text-align: center;
+      font-size: 1.5rem;
+      font-weight: 800;
+      color: var(--text);
+    }
+
+    /* Buttons */
+    .btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: none;
+      border-radius: 50px;
+      font-family: var(--font);
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.1s, box-shadow 0.1s, transform 0.08s;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .btn:active {
+      transform: scale(0.96);
+      box-shadow: inset 0 2px 8px rgba(0,0,0,0.6) !important;
+    }
+
+    .btn-arrow {
+      width: 56px;
+      height: 56px;
+      font-size: 1.4rem;
+      background: var(--surface2);
+      color: var(--amber);
+      border: 1px solid var(--border);
+      box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+      flex-shrink: 0;
+    }
+
+    .btn-primary {
+      padding: 18px 24px;
+      font-size: 0.85rem;
+      letter-spacing: 0.1em;
+      background: var(--amber);
+      color: #0d0d12;
+      box-shadow: 0 0 16px var(--amber-glow), 0 2px 4px rgba(0,0,0,0.4);
+    }
+
+    .btn-secondary {
+      padding: 16px 24px;
+      font-size: 0.8rem;
+      letter-spacing: 0.08em;
+      background: var(--surface2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+    }
+
+    .btn-danger {
+      padding: 16px 24px;
+      font-size: 0.8rem;
+      letter-spacing: 0.08em;
+      background: #1a1018;
+      color: #e05a5a;
+      border: 1px solid #3a1a1a;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+    }
+
+    .btn-confirm {
+      padding: 22px 24px;
+      font-size: 1rem;
+      letter-spacing: 0.12em;
+      border-radius: 16px;
+    }
+
+    /* Segmented toggle */
+    .seg-toggle {
+      display: flex;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 50px;
+      padding: 4px;
+      gap: 4px;
+    }
+
+    .seg-btn {
+      flex: 1;
+      padding: 12px;
+      border: none;
+      border-radius: 50px;
+      font-family: var(--font);
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s, box-shadow 0.15s;
+      background: transparent;
+      color: var(--text-muted);
+    }
+
+    .seg-btn.active {
+      background: var(--amber);
+      color: #0d0d12;
+      box-shadow: 0 0 12px var(--amber-glow);
+    }
+
+    .seg-btn:active { transform: scale(0.97); }
+
+    /* Toggle button */
+    .btn-toggle {
+      padding: 16px 24px;
+      font-size: 0.8rem;
+      letter-spacing: 0.08em;
+      background: var(--surface2);
+      color: var(--text-muted);
+      border: 1px solid var(--border);
+      box-shadow: 0 2px 4px rgba(0,0,0,0.3);
+    }
+
+    .btn-toggle.on {
+      background: rgba(240, 165, 0, 0.12);
+      color: var(--amber);
+      border-color: var(--amber-dim);
+      box-shadow: 0 0 12px var(--amber-glow), 0 2px 4px rgba(0,0,0,0.3);
+    }
+
+    /* Panel header */
+    .panel-header {
+      font-size: 0.65rem;
+      font-weight: 700;
+      letter-spacing: 0.15em;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+
+    /* Challenge list */
+    .challenge-list { display: flex; flex-direction: column; gap: 12px; }
+
+    .challenge-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      cursor: pointer;
+      transition: border-color 0.15s, box-shadow 0.15s, transform 0.08s;
+    }
+
+    .challenge-card:active {
+      border-color: var(--amber);
+      box-shadow: 0 0 12px var(--amber-glow);
+      transform: scale(0.98);
+    }
+
+    .challenge-card-name {
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: var(--amber);
+      margin-bottom: 6px;
+    }
+
+    .challenge-card-desc {
+      font-size: 0.72rem;
+      color: var(--text-muted);
+      line-height: 1.5;
+      margin-bottom: 8px;
+    }
+
+    .challenge-card-meta {
+      font-size: 0.65rem;
+      letter-spacing: 0.08em;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+
+    /* Round display */
+    .round-display {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .round-indicator {
+      font-size: 0.65rem;
+      letter-spacing: 0.12em;
+      color: var(--text-muted);
+      text-transform: uppercase;
+    }
+
+    .round-scale {
+      font-size: 1.5rem;
+      font-weight: 800;
+      color: var(--amber);
+    }
+
+    .round-instruction {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      font-style: italic;
+      line-height: 1.4;
+    }
+
+    /* Stats */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+
+    .stat-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      text-align: center;
+    }
+
+    .stat-value {
+      font-size: 1.75rem;
+      font-weight: 800;
+      color: var(--amber);
+      line-height: 1;
+    }
+
+    .stat-label {
+      font-size: 0.6rem;
+      letter-spacing: 0.1em;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      margin-top: 6px;
+    }
+
+    /* Complete header */
+    .complete-header {
+      text-align: center;
+      padding: 24px 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+
+    .complete-title {
+      font-size: 2rem;
+      font-weight: 800;
+      color: var(--amber);
+      text-shadow: 0 0 24px var(--amber-glow);
+      letter-spacing: 0.05em;
+    }
+
+    .complete-sub {
+      font-size: 0.65rem;
+      color: var(--text-muted);
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      margin-top: 8px;
+    }
+
+    .w-full { width: 100%; }
+    .p-lg { padding: 20px 24px; }
+
+    /* Bottom nav */
+    .bottom-nav {
+      display: flex;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .nav-btn {
+      flex: 1;
+      padding: 14px 8px 18px;
+      border: none;
+      background: transparent;
+      font-family: var(--font);
+      font-size: 0.6rem;
+      font-weight: 700;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--text-muted);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      transition: color 0.15s;
+    }
+
+    .nav-btn.active { color: var(--amber); }
+
+    .nav-icon {
+      font-size: 1.2rem;
+      line-height: 1;
+    }
+
+    .nav-btn.active .nav-icon {
+      filter: drop-shadow(0 0 6px var(--amber));
+    }
+  </style>
+</head>
+<body>
+
+<div class="header">
+  <div class="header-dot" id="conn-dot"></div>
+  <span class="header-title">EZ Piano Remote</span>
+  <span class="conn-status" id="conn-status">CONNECTING</span>
+</div>
+
+<!-- Panel: Practice -->
+<div id="panel-practice" class="panel">
+  <div class="scale-display">
+    <div class="scale-name" id="prac-scale-name">C Major</div>
+    <div class="scale-sub" id="prac-scale-sub">OCTAVE 4 · SINGLE</div>
+  </div>
+
+  <div class="ctrl-group">
+    <div class="ctrl-label">Root</div>
+    <div class="ctrl-row">
+      <button class="btn btn-arrow" id="btn-root-left">&#8592;</button>
+      <div class="ctrl-value" id="prac-root-name">C</div>
+      <button class="btn btn-arrow" id="btn-root-right">&#8594;</button>
+    </div>
+  </div>
+
+  <div class="ctrl-group">
+    <div class="ctrl-label">Mode</div>
+    <div class="seg-toggle">
+      <button class="seg-btn active" id="seg-major">MAJOR</button>
+      <button class="seg-btn" id="seg-minor">MINOR</button>
+    </div>
+  </div>
+
+  <div class="ctrl-group">
+    <div class="ctrl-label">Octave</div>
+    <div class="ctrl-row">
+      <button class="btn btn-arrow" id="btn-oct-down">&#8722;</button>
+      <div class="ctrl-value" id="prac-octave">4</div>
+      <button class="btn btn-arrow" id="btn-oct-up">+</button>
+    </div>
+  </div>
+
+  <div class="ctrl-group" style="gap:10px;">
+    <div class="ctrl-label">Options</div>
+    <button class="btn btn-toggle w-full" id="btn-all-oct">ALL OCTAVES: OFF</button>
+    <div style="display:flex; gap:10px;">
+      <button class="btn btn-secondary" id="btn-relative" style="flex:1">RELATIVE</button>
+      <button class="btn btn-secondary" id="btn-reset" style="flex:1">RESET</button>
+    </div>
+  </div>
+</div>
+
+<!-- Panel: Challenge Selector -->
+<div id="panel-selector" class="panel hidden">
+  <div class="panel-header">Select Challenge</div>
+  <div class="challenge-list" id="challenge-list"></div>
+</div>
+
+<!-- Panel: Challenge Playing -->
+<div id="panel-playing" class="panel hidden">
+  <div class="round-display">
+    <div class="round-indicator" id="round-indicator">ROUND — / —</div>
+    <div class="round-scale" id="round-scale">—</div>
+    <div class="round-instruction" id="round-instruction">Play the notes on the keyboard</div>
+  </div>
+
+  <button class="btn btn-primary btn-confirm w-full hidden" id="btn-confirm">CONFIRM SPELLING</button>
+
+  <div class="ctrl-group" style="gap:10px;">
+    <button class="btn btn-secondary w-full" id="btn-restart">RESTART</button>
+    <button class="btn btn-danger w-full" id="btn-exit">EXIT</button>
+  </div>
+</div>
+
+<!-- Bottom Nav -->
+<div class="bottom-nav" id="bottom-nav">
+  <button class="nav-btn active" id="nav-practice" onclick="navTo('practice')">
+    <span class="nav-icon">♪</span>
+    Practice
+  </button>
+  <button class="nav-btn" id="nav-challenges" onclick="navTo('challenges')">
+    <span class="nav-icon">⊞</span>
+    Challenges
+  </button>
+</div>
+
+<!-- Panel: Challenge Complete -->
+<div id="panel-complete" class="panel hidden">
+  <div class="complete-header">
+    <div class="complete-title">COMPLETE</div>
+    <div class="complete-sub" id="complete-challenge-name"></div>
+  </div>
+
+  <div class="stats-grid">
+    <div class="stat-card">
+      <div class="stat-value" id="stat-time">—</div>
+      <div class="stat-label">Time</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-value" id="stat-acc">—</div>
+      <div class="stat-label">Accuracy</div>
+    </div>
+  </div>
+
+  <button class="btn btn-primary w-full p-lg" id="btn-play-again">PLAY AGAIN</button>
+  <button class="btn btn-danger w-full" style="padding:18px 24px;" id="btn-complete-exit">EXIT</button>
+</div>
+
+<script>
+  const ROOT_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+
+  // Local practice state (mirrors PracticeScreen.jsx)
+  const st = {
+    root: 0,
+    is_major: true,
+    octave: 4,
+    show_all_octaves: false,
+    saved_root: 0,
+    saved_is_major: true,
+  };
+
+  let activeChallengeId = null;
+  let currentRoundType = 'builder';
+  let challenges = [];
+
+  // --- Socket ---
+  const socket = io();
+
+  socket.on('connect', () => {
+    document.getElementById('conn-dot').className = 'header-dot connected';
+    document.getElementById('conn-status').textContent = 'CONNECTED';
+    socket.emit('remote_state_request');
+  });
+
+  socket.on('disconnect', () => {
+    document.getElementById('conn-dot').className = 'header-dot';
+    document.getElementById('conn-status').textContent = 'OFFLINE';
+  });
+
+  socket.on('remote_state_sync', (data) => {
+    if (data.practice_state) {
+      st.root = data.practice_state.root ?? 0;
+      st.is_major = data.practice_state.is_major ?? true;
+      st.octave = data.practice_state.octave ?? 4;
+      st.show_all_octaves = data.practice_state.show_all_octaves ?? false;
+      st.saved_root = st.root;
+      st.saved_is_major = st.is_major;
+      updatePracticeUI();
+    }
+    if (data.challenges) {
+      challenges = data.challenges;
+      renderChallenges();
+    }
+    if (data.active_challenge_id) {
+      activeChallengeId = data.active_challenge_id;
+    }
+    showPanel(screenToPanel(data.screen || 'practice'));
+  });
+
+  socket.on('screen_change', (data) => {
+    if (data.active_challenge_id) activeChallengeId = data.active_challenge_id;
+    showPanel(screenToPanel(data.screen));
+  });
+
+  socket.on('scale_update', (data) => {
+    document.getElementById('prac-scale-name').textContent = data.scale_name || '';
+  });
+
+  socket.on('challenge_registry', (data) => {
+    challenges = data.challenges || [];
+    renderChallenges();
+  });
+
+  socket.on('challenge_prompt', (data) => {
+    const roundNum = (data.round_idx ?? 0) + 1;
+    const total = data.total_rounds ?? 0;
+    document.getElementById('round-indicator').textContent = `ROUND ${roundNum} / ${total}`;
+    document.getElementById('round-scale').textContent = data.scale_name || '';
+
+    currentRoundType = data.type || 'builder';
+    let instruction = 'Play the notes on the keyboard';
+    if (currentRoundType === 'spelling') {
+      instruction = 'Select the correct spellings on the desktop, then confirm below';
+    } else if (currentRoundType === 'degree_finder') {
+      instruction = `Find degree ${data.degree ?? '?'} (${data.degree_name || ''}) on the keyboard`;
+    }
+    document.getElementById('round-instruction').textContent = instruction;
+
+    const confirmBtn = document.getElementById('btn-confirm');
+    confirmBtn.classList.toggle('hidden', currentRoundType !== 'spelling');
+
+    showPanel('playing');
+  });
+
+  socket.on('challenge_complete', (data) => {
+    const elapsed = data.elapsed_seconds ?? 0;
+    const mins = Math.floor(elapsed / 60);
+    const secs = Math.floor(elapsed % 60);
+    document.getElementById('stat-time').textContent = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+    document.getElementById('stat-acc').textContent = (data.accuracy_pct ?? 100) + '%';
+
+    const cfg = challenges.find(c => c.id === data.challenge_id);
+    document.getElementById('complete-challenge-name').textContent = cfg ? cfg.name.toUpperCase() : '';
+
+    showPanel('complete');
+  });
+
+  // --- Panel helpers ---
+  function screenToPanel(screen) {
+    switch (screen) {
+      case 'challenge-selector': return 'selector';
+      case 'challenge-playing':  return 'playing';
+      case 'challenge-complete': return 'complete';
+      default:                   return 'practice';
+    }
+  }
+
+  function showPanel(name) {
+    ['practice', 'selector', 'playing', 'complete'].forEach(p => {
+      document.getElementById(`panel-${p}`).classList.toggle('hidden', p !== name);
+    });
+    // Update bottom nav highlight
+    const inChallenge = name === 'selector' || name === 'playing' || name === 'complete';
+    document.getElementById('nav-practice').classList.toggle('active', !inChallenge);
+    document.getElementById('nav-challenges').classList.toggle('active', inChallenge);
+    // Hide nav while in a playing/complete state (back button handles exit)
+    document.getElementById('bottom-nav').style.display =
+      (name === 'playing' || name === 'complete') ? 'none' : 'flex';
+  }
+
+  function navTo(mode) {
+    if (mode === 'practice') {
+      if (activeChallengeId) {
+        socket.emit('challenge_stop');
+        activeChallengeId = null;
+      }
+      socket.emit('screen_change', { screen: 'practice', active_challenge_id: null });
+      showPanel('practice');
+    } else {
+      socket.emit('challenge_data');
+      socket.emit('screen_change', { screen: 'challenge-selector', active_challenge_id: null });
+      showPanel('selector');
+    }
+  }
+
+  // --- Practice UI ---
+  function updatePracticeUI() {
+    document.getElementById('prac-root-name').textContent = ROOT_NAMES[st.root];
+    document.getElementById('prac-octave').textContent = st.octave;
+    document.getElementById('prac-scale-sub').textContent =
+      `OCTAVE ${st.octave} · ${st.show_all_octaves ? 'ALL OCTAVES' : 'SINGLE'}`;
+
+    document.getElementById('seg-major').classList.toggle('active', st.is_major);
+    document.getElementById('seg-minor').classList.toggle('active', !st.is_major);
+
+    const allBtn = document.getElementById('btn-all-oct');
+    allBtn.textContent = `ALL OCTAVES: ${st.show_all_octaves ? 'ON' : 'OFF'}`;
+    allBtn.classList.toggle('on', st.show_all_octaves);
+  }
+
+  function emitScaleChange() {
+    socket.emit('scale_change', {
+      root: st.root,
+      is_major: st.is_major,
+      octave: st.octave,
+      show_all_octaves: st.show_all_octaves,
+    });
+  }
+
+  // --- Practice buttons ---
+  document.getElementById('btn-root-left').addEventListener('click', () => {
+    st.root = (st.root - 1 + 12) % 12;
+    st.saved_root = st.root; st.saved_is_major = st.is_major;
+    updatePracticeUI(); emitScaleChange();
+  });
+
+  document.getElementById('btn-root-right').addEventListener('click', () => {
+    st.root = (st.root + 1) % 12;
+    st.saved_root = st.root; st.saved_is_major = st.is_major;
+    updatePracticeUI(); emitScaleChange();
+  });
+
+  document.getElementById('seg-major').addEventListener('click', () => {
+    if (!st.is_major) {
+      st.is_major = true; st.saved_root = st.root; st.saved_is_major = true;
+      updatePracticeUI(); emitScaleChange();
+    }
+  });
+
+  document.getElementById('seg-minor').addEventListener('click', () => {
+    if (st.is_major) {
+      st.is_major = false; st.saved_root = st.root; st.saved_is_major = false;
+      updatePracticeUI(); emitScaleChange();
+    }
+  });
+
+  document.getElementById('btn-oct-down').addEventListener('click', () => {
+    if (st.octave > 1) { st.octave--; updatePracticeUI(); emitScaleChange(); }
+  });
+
+  document.getElementById('btn-oct-up').addEventListener('click', () => {
+    if (st.octave < 7) { st.octave++; updatePracticeUI(); emitScaleChange(); }
+  });
+
+  document.getElementById('btn-all-oct').addEventListener('click', () => {
+    st.show_all_octaves = !st.show_all_octaves;
+    updatePracticeUI(); emitScaleChange();
+  });
+
+  document.getElementById('btn-relative').addEventListener('click', () => {
+    if (st.is_major) { st.root = (st.root - 3 + 12) % 12; st.is_major = false; }
+    else             { st.root = (st.root + 3) % 12;       st.is_major = true;  }
+    updatePracticeUI(); emitScaleChange();
+  });
+
+  document.getElementById('btn-reset').addEventListener('click', () => {
+    st.root = st.saved_root; st.is_major = st.saved_is_major;
+    updatePracticeUI(); emitScaleChange();
+  });
+
+  // --- Challenge selector ---
+  function renderChallenges() {
+    const list = document.getElementById('challenge-list');
+    list.innerHTML = '';
+    challenges.forEach(c => {
+      const card = document.createElement('div');
+      card.className = 'challenge-card';
+      card.innerHTML = `
+        <div class="challenge-card-name">${c.name}</div>
+        <div class="challenge-card-desc">${c.description}</div>
+        <div class="challenge-card-meta">${c.rounds} ROUNDS · ${c.type.toUpperCase()}</div>
+      `;
+      card.addEventListener('click', () => {
+        activeChallengeId = c.id;
+        socket.emit('challenge_start', { challenge_id: c.id });
+        socket.emit('screen_change', { screen: 'challenge-playing', active_challenge_id: c.id, challenge_type: c.type });
+        document.getElementById('round-indicator').textContent = 'ROUND — / —';
+        document.getElementById('round-scale').textContent = '—';
+        document.getElementById('round-instruction').textContent = 'Play the notes on the keyboard';
+        document.getElementById('btn-confirm').classList.add('hidden');
+        showPanel('playing');
+      });
+      list.appendChild(card);
+    });
+  }
+
+  // --- Challenge playing ---
+  document.getElementById('btn-confirm').addEventListener('click', () => {
+    socket.emit('remote_spell_confirm');
+  });
+
+  document.getElementById('btn-restart').addEventListener('click', () => {
+    if (!activeChallengeId) return;
+    socket.emit('challenge_stop');
+    socket.emit('challenge_start', { challenge_id: activeChallengeId });
+    socket.emit('screen_change', { screen: 'challenge-playing', active_challenge_id: activeChallengeId });
+    document.getElementById('btn-confirm').classList.add('hidden');
+  });
+
+  document.getElementById('btn-exit').addEventListener('click', () => {
+    socket.emit('challenge_stop');
+    activeChallengeId = null;
+    socket.emit('screen_change', { screen: 'challenge-selector' });
+    socket.emit('challenge_data');
+    showPanel('selector');
+  });
+
+  // --- Challenge complete ---
+  document.getElementById('btn-play-again').addEventListener('click', () => {
+    if (!activeChallengeId) return;
+    socket.emit('challenge_stop');
+    socket.emit('challenge_start', { challenge_id: activeChallengeId });
+    socket.emit('screen_change', { screen: 'challenge-playing', active_challenge_id: activeChallengeId });
+    document.getElementById('btn-confirm').classList.add('hidden');
+    showPanel('playing');
+  });
+
+  document.getElementById('btn-complete-exit').addEventListener('click', () => {
+    socket.emit('challenge_stop');
+    activeChallengeId = null;
+    socket.emit('screen_change', { screen: 'challenge-selector' });
+    socket.emit('challenge_data');
+    showPanel('selector');
+  });
+</script>
+</body>
+</html>

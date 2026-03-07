@@ -1,6 +1,8 @@
 import mido
 import sys
 import os
+import logging
+logging.getLogger('werkzeug').setLevel(logging.WARNING)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from server import socketio, app, set_outport, start_midi_input

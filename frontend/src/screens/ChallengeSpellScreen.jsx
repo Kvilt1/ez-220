@@ -89,16 +89,7 @@ export default function ChallengeSpellScreen({ challengeId, onRestart, onBack })
 
             if (data.note === 38) {
                 setSpellings(currentSpellings => {
-                    const letters = new Set();
-                    for (const sp of currentSpellings) {
-                        const word = sp.options[sp.currentIndex];
-                        letters.add(word[0]);
-                    }
-                    if (letters.size === 7) {
-                        socket.emit('spell_submit_result', { correct: true });
-                    } else {
-                        socket.emit('spell_submit_result', { correct: false });
-                    }
+                    socket.emit('spell_submit_result', { spellings: currentSpellings.map(sp => sp.options[sp.currentIndex]) });
                     return currentSpellings;
                 });
                 return;
@@ -197,12 +188,7 @@ export default function ChallengeSpellScreen({ challengeId, onRestart, onBack })
                             onMouseUp={e => e.currentTarget.style.transform = 'scale(1)'}
                             onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
                             onClick={() => {
-                                const letters = new Set();
-                                for (const sp of spellings) {
-                                    const word = sp.options[sp.currentIndex];
-                                    letters.add(word[0]);
-                                }
-                                socket.emit('spell_submit_result', { correct: letters.size === 7 });
+                                socket.emit('spell_submit_result', { spellings: spellings.map(sp => sp.options[sp.currentIndex]) });
                             }}>
                             Submit (Press Lowest D to Check)
                         </button>

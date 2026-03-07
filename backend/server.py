@@ -3,7 +3,7 @@ import random
 import threading
 import time
 import os
-from flask import Flask
+from flask import Flask, send_file, request
 from flask_socketio import SocketIO
 from flask_cors import CORS
 
@@ -13,7 +13,7 @@ import challenges as challenge_registry
 
 app = Flask(__name__)
 CORS(app, resources={r"/*": {"origins": "*"}})
-socketio = SocketIO(app, async_mode='threading', cors_allowed_origins="*")
+socketio = SocketIO(app, async_mode='threading', cors_allowed_origins="*", logger=False, engineio_logger=False)
 
 outport = None
 active_input_notes = set()
@@ -35,6 +35,11 @@ challenge_gen = 0              # incremented on each start/restart to invalidate
 challenge_awaiting_restart = False  # True on complete screen; allows C+C combo to re-trigger
 challenge_degree_idx = 0       # index into challenge_expected (1–6) for current degree_finder round
 challenge_lock = threading.Lock()
+
+# --- Remote State ---
+remote_screen = 'practice'
+remote_practice_state = {'root': 0, 'is_major': True, 'octave': 4, 'show_all_octaves': False}
+remote_active_challenge_id = None
 
 # Restart-combo tracking (lowest C=36, highest C=96)
 _RESTART_NOTES = frozenset({36, 96})
@@ -69,6 +74,11 @@ def handle_stop(data):
         outport.send(mido.Message('note_off', note=data['note'], velocity=0, channel=0))
 
 
+@app.route('/remote')
+def serve_remote():
+    return send_file(os.path.join(os.path.dirname(__file__), 'remote.html'))
+
+
 @socketio.on('scale_change')
 def handle_scale_change(data):
     global lit_notes, stop_sequence_flag
@@ -77,6 +87,7 @@ def handle_scale_change(data):
     is_major = data['is_major']
     octave = data['octave']
     show_all_octaves = data['show_all_octaves']
+    remote_practice_state.update({'root': root, 'is_major': is_major, 'octave': octave, 'show_all_octaves': show_all_octaves})
 
     stop_sequence_flag.set()
     if outport:
@@ -106,7 +117,7 @@ def handle_scale_change(data):
 @socketio.on('challenge_data')
 def handle_challenge_data():
     registry = challenge_registry.get_all_challenges()
-    card_data = [{'id': c['id'], 'name': c['name'], 'description': c['description'], 'rounds': c['rounds']} for c in registry]
+    card_data = [{'id': c['id'], 'name': c['name'], 'description': c['description'], 'rounds': c['rounds'], 'type': c['type']} for c in registry]
     socketio.emit('challenge_registry', {'challenges': card_data})
 
 
@@ -135,6 +146,10 @@ def handle_challenge_start(data):
         challenge_gen += 1
         challenge_awaiting_restart = False
         challenge_active = True
+
+    global remote_screen, remote_active_challenge_id
+    remote_screen = 'challenge-playing'
+    remote_active_challenge_id = cfg['id']
 
     _begin_round()
 
@@ -281,7 +296,7 @@ def _flash_all_leds(notes, callback):
 
 
 def _finish_challenge():
-    global challenge_active, challenge_awaiting_restart
+    global challenge_active, challenge_awaiting_restart, remote_screen
 
     with challenge_lock:
         elapsed = time.time() - challenge_start_ts
@@ -290,6 +305,8 @@ def _finish_challenge():
         cfg_id = challenge_cfg['id']
         challenge_active = False
         challenge_awaiting_restart = True
+
+    remote_screen = 'challenge-complete'
 
     accuracy = round((total - wrong) / total * 100, 1) if total > 0 else 100.0
     _wipe_leds()
@@ -421,7 +438,11 @@ def handle_spell_submit(data):
         roots_len = len(challenge_roots)
         challenge_total += 1
         
-    if data.get('correct'):
+    submitted = data.get('spellings', [])
+    letters = set(s[0] for s in submitted if s)
+    correct = len(letters) == 7
+
+    if correct:
         socketio.emit('challenge_note_correct', {'note': 38})
         with challenge_lock:
             challenge_transitioning = True
@@ -452,6 +473,34 @@ def handle_spell_submit(data):
             with challenge_lock:
                 challenge_idx += 1
             threading.Thread(target=_flash_all_leds, args=(notes_snapshot, _begin_round), daemon=True).start()
+
+
+@socketio.on('screen_change')
+def handle_screen_change(data):
+    global remote_screen, remote_active_challenge_id
+    remote_screen = data.get('screen', 'practice')
+    if data.get('active_challenge_id'):
+        remote_active_challenge_id = data['active_challenge_id']
+    socketio.emit('screen_change', data, skip_sid=request.sid)
+
+
+@socketio.on('remote_state_request')
+def handle_remote_state_request():
+    registry = challenge_registry.get_all_challenges()
+    challenges_data = [{'id': c['id'], 'name': c['name'], 'description': c['description'], 'rounds': c['rounds'], 'type': c['type']} for c in registry]
+    with challenge_lock:
+        active_id = challenge_cfg['id'] if challenge_cfg else remote_active_challenge_id
+    socketio.emit('remote_state_sync', {
+        'screen': remote_screen,
+        'practice_state': remote_practice_state,
+        'challenges': challenges_data,
+        'active_challenge_id': active_id,
+    })
+
+
+@socketio.on('remote_spell_confirm')
+def handle_remote_spell_confirm():
+    socketio.emit('physical_key', {'type': 'on', 'note': 38})
 
 
 def _midi_input_task(port_name):
